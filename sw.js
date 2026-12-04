@@ -1,5 +1,5 @@
 /* Offline AI - service worker (app shell cache) */
-const CACHE = "offline-ai-shell-v1";
+const CACHE = "offline-ai-shell-v2";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -23,6 +23,23 @@ self.addEventListener("fetch", (e) => {
   // Model files come from the Hugging Face CDN and are cached by transformers.js itself.
   if (url.origin !== self.location.origin) return;
 
+  const isPage = req.mode === "navigate" || (req.headers.get("accept") || "").includes("text/html");
+
+  // Pages: network first (so a new version lands), cache as fallback when offline.
+  if (isPage) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          return res;
+        })
+        .catch(() => caches.match(req).then((hit) => hit || caches.match("./index.html")))
+    );
+    return;
+  }
+
+  // Static files: cache first, fill the cache on a miss.
   e.respondWith(
     caches.match(req).then((hit) => {
       if (hit) return hit;
