@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="description" content="Offline AI chatbot - phone par bina internet chalne wala chhota AI model">
+<title>Offline AI</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#272c37;
+    --txt:#e8ecf3; --muted:#8b93a3; --accent:#4f8cff; --accent2:#2f6be0;
+    --user:#2b4a86; --bot:#1e222b; --ok:#3ecf8e; --bad:#ff6b6b;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--txt);
+    font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    display:flex; flex-direction:column; height:100dvh; overflow:hidden;
+  }
+  header{
+    flex:0 0 auto; display:flex; align-items:center; gap:10px;
+    padding:12px 14px; padding-top:calc(12px + env(safe-area-inset-top));
+    background:var(--panel); border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex; align-items:center; gap:8px; font-weight:600; font-size:16px}
+  .dot{width:9px; height:9px; border-radius:50%; background:var(--muted); box-shadow:0 0 0 3px rgba(255,255,255,.04)}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--bad)}
+  header .spacer{flex:1}
+  button{
+    font:inherit; color:var(--txt); background:var(--panel2); border:1px solid var(--line);
+    border-radius:10px; padding:8px 12px; cursor:pointer;
+  }
+  button:disabled{opacity:.45; cursor:not-allowed}
+  button.primary{background:var(--accent); border-color:var(--accent2); color:#fff; font-weight:600}
+  button.ghost{background:transparent}
+  main{
+    flex:1 1 auto; overflow-y:auto; padding:14px 12px 6px;
+    -webkit-overflow-scrolling:touch; scroll-behavior:smooth;
+  }
+  .msg{
+    max-width:88%; padding:10px 13px; border-radius:14px; margin:0 0 10px;
+    white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere;
+  }
+  .msg.bot{background:var(--bot); border:1px solid var(--line); border-bottom-left-radius:5px; margin-right:auto}
+  .msg.user{background:var(--user); border-bottom-right-radius:5px; margin-left:auto}
+  .msg.err{background:#3a1d22; border-color:#5d2a30; color:#ffd7d7}
+  .msg .meta{display:block; font-size:11px; color:var(--muted); margin-top:6px}
+  .typing{display:inline-block; width:7px; height:14px; background:var(--accent); vertical-align:-2px; animation:blink 1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  #panel{
+    flex:0 0 auto; margin:0 12px 10px; padding:12px; border:1px solid var(--line);
+    background:var(--panel); border-radius:14px;
+  }
+  #panel.hide{display:none}
+  #panel .row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  #panel .note{font-size:12px; color:var(--muted); margin:8px 0 0}
+  #bar{height:8px; border-radius:99px; background:#0b0d11; border:1px solid var(--line); overflow:hidden; margin-top:10px; display:none}
+  #bar.show{display:block}
+  #fill{height:100%; width:0%; background:linear-gradient(90deg,var(--accent2),var(--accent)); transition:width .25s ease}
+  #status{font-size:12px; color:var(--muted); margin-top:7px; min-height:16px; overflow-wrap:anywhere}
+  footer{
+    flex:0 0 auto; border-top:1px solid var(--line); background:var(--panel);
+    padding:8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+  form{display:flex; gap:8px; align-items:flex-end}
+  textarea{
+    flex:1; resize:none; max-height:110px; min-height:42px; padding:10px 12px;
+    font:inherit; color:var(--txt); background:var(--panel2); border:1px solid var(--line);
+    border-radius:12px; outline:none;
+  }
+  textarea:focus{border-color:var(--accent2)}
+  .stamp{
+    display:flex; justify-content:space-between; gap:8px; margin-top:7px;
+    font-size:10.5px; color:#5f6777; letter-spacing:.2px;
+  }
+  .chip{font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:99px; padding:2px 8px}
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot" id="netDot" title="internet status"></span> Offline AI</div>
+    <div class="spacer"></div>
+    <button class="ghost" id="installBtn" hidden>Install</button>
+    <button class="ghost" id="clearBtn">Clear</button>
+  </header>
+
+  <main id="chat" aria-live="polite"></main>
+
+  <div id="panel">
+    <div class="row">
+      <button class="primary" id="loadBtn">Model load karo</button>
+      <span class="chip" id="engineChip">engine: ?</span>
+    </div>
+    <div class="note" id="panelNote">Pehli baar model download hoga (~495 MB, ek hi baar). Uske baad bina internet chalega.</div>
+    <div id="bar"><div id="fill"></div></div>
+    <div id="status"></div>
+  </div>
+
+  <footer>
+    <form id="composer">
+      <textarea id="input" rows="1" placeholder="Kuch bhi pucho..." enterkeyhint="send"></textarea>
+      <button class="primary" id="sendBtn" type="submit">Bhejo</button>
+    </form>
+    <div class="stamp"><span>Offline AI v1.0 &middot; build 04-12-2026</span><span id="stampNet">offline-ready</span></div>
+  </footer>
+
+<script type="module">
+import { pipeline, TextStreamer, InterruptableStoppingCriteria, env } from "./transformers.min.js";
+
+const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
+const SYSTEM_PROMPT =
+  "You are a helpful, friendly assistant running fully offline on a phone. " +
+  "Answer in the same language the user writes in (Hindi in Latin letters, English, or Hindi in Devanagari). " +
+  "Keep answers short, clear and useful. If you are not sure, say so instead of making things up.";
+const MAX_CTX_MSGS = 8;
+
+const el = (id) => document.getElementById(id);
+const chat = el("chat"), input = el("input"), sendBtn = el("sendBtn"),
+      loadBtn = el("loadBtn"), bar = el("bar"), fill = el("fill"),
+      statusEl = el("status"), panel = el("panel"), panelNote = el("panelNote"),
+      engineChip = el("engineChip"), netDot = el("netDot"), stampNet = el("stampNet");
+
+env.allowLocalModels = false;
+env.useBrowserCache = true;
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 4);
+}
+
+let generator = null;
+let loading = false;
+let busy = false;
+let stopping = null;
+let history = [];
+
+try { history = JSON.parse(localStorage.getItem("offlineai.chat") || "[]") || []; } catch { history = []; }
+
+/* ---------- chat rendering ---------- */
+function addMsg(role, text, extra) {
+  const d = document.createElement("div");
+  d.className = "msg " + role;
+  d.textContent = text;
+  if (extra) {
+    const m = document.createElement("span");
+    m.className = "meta";
+    m.textContent = extra;
+    d.appendChild(m);
+  }
+  chat.appendChild(d);
+  scrollDown();
+  return d;
+}
+function scrollDown() { chat.scrollTop = chat.scrollHeight; }
+function saveHistory() {
+  try { localStorage.setItem("offlineai.chat", JSON.stringify(history.slice(-40))); } catch {}
+}
+function renderHistory() {
+  chat.innerHTML = "";
+  if (!history.length) {
+    addMsg("bot", "Namaste! Main tumhare phone par offline chalne wala AI hoon.\n\nPehle \u201cModel load karo\u201d dabao (ek hi baar internet chahiye, ~495 MB). Uske baad flight mode me bhi kaam karunga.");
+    return;
+  }
+  for (const m of history) addMsg(m.role === "user" ? "user" : "bot", m.content);
+}
+
+/* ---------- model loading ---------- */
+const fileProgress = new Map();
+function onProgress(p) {
+  if (p.status === "progress" && p.file && p.total) {
+    fileProgress.set(p.file, { loaded: p.loaded || 0, total: p.total });
+  } else if (p.status === "done" && p.file) {
+    const f = fileProgress.get(p.file);
+    if (f) f.loaded = f.total;
+  }
+  let loaded = 0, total = 0;
+  for (const f of fileProgress.values()) { loaded += f.loaded; total += f.total; }
+  if (total > 0) {
+    const pct = Math.min(100, (loaded / total) * 100);
+    bar.classList.add("show");
+    fill.style.width = pct.toFixed(1) + "%";
+    statusEl.textContent = `Download ho raha hai: ${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`;
+  } else if (p.status) {
+    statusEl.textContent = p.status + (p.file ? " \u00b7 " + p.file : "");
+  }
+}
+
+async function hasWebGPU() {
+  if (!navigator.gpu) return false;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    return !!adapter;
+  } catch { return false; }
+}
+
+async function loadModel() {
+  if (generator || loading) return;
+  loading = true;
+  loadBtn.disabled = true;
+  loadBtn.textContent = "Load ho raha hai...";
+  statusEl.textContent = "Engine check ho raha hai...";
+  panelNote.textContent = "Pehli baar model download hoga (~495 MB, ek hi baar). Uske baad bina internet chalega.";
+
+  const gpu = await hasWebGPU();
+  const attempts = gpu
+    ? [{ device: "webgpu", dtype: "q4f16", label: "WebGPU" }, { device: "wasm", dtype: "q8", label: "CPU (WASM)" }]
+    : [{ device: "wasm", dtype: "q8", label: "CPU (WASM)" }];
+
+  let lastErr = null;
+  for (const a of attempts) {
+    try {
+      statusEl.textContent = `Model load ho raha hai \u2014 ${a.label}...`;
+      generator = await pipeline("text-generation", MODEL_ID, {
+        device: a.device,
+        dtype: a.dtype,
+        progress_callback: onProgress,
+      });
+      engineChip.textContent = "engine: " + a.label;
+      bar.classList.add("show");
+      fill.style.width = "100%";
+      statusEl.textContent = "Model taiyar hai. Ab internet band bhi kar do, phir bhi chalega.";
+      panelNote.textContent = "Model phone me save ho gaya hai. Aage se internet ki zaroorat nahi.";
+      loadBtn.textContent = "Ready";
+      loadBtn.disabled = true;
+      panel.classList.add("hide");
+      input.focus();
+      loading = false;
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.error("model load failed on " + a.device, err);
+      generator = null;
+      fileProgress.clear();
+      fill.style.width = "0%";
+    }
+  }
+
+  loading = false;
+  loadBtn.disabled = false;
+  loadBtn.textContent = "Dobara koshish karo";
+  statusEl.textContent = "Model load nahi hua: " + (lastErr?.message || lastErr);
+  panelNote.textContent = "Check karo: internet on hai? Chrome ka latest version? Storage me 500 MB jagah hai?";
+}
+
+/* ---------- generation ---------- */
+async function send() {
+  const text = input.value.trim();
+  if (!text || busy) return;
+  if (!generator) {
+    addMsg("err", "Pehle model load karo (upar wala button).");
+    return;
+  }
+
+  input.value = "";
+  autoGrow();
+  addMsg("user", text);
+  history.push({ role: "user", content: text });
+  saveHistory();
+
+  busy = true;
+  sendBtn.textContent = "Rok";
+  sendBtn.disabled = false;
+  sendBtn.dataset.mode = "stop";
+
+  const bubble = addMsg("bot", "");
+  const cursor = document.createElement("span");
+  cursor.className = "typing";
+  bubble.appendChild(cursor);
+
+  let acc = "";
+  const streamer = new TextStreamer(generator.tokenizer, {
+    skip_prompt: true,
+    skip_special_tokens: true,
+    callback_function: (chunk) => {
+      acc += chunk;
+      bubble.textContent = acc;
+      bubble.appendChild(cursor);
+      scrollDown();
+    },
+  });
+
+  stopping = new InterruptableStoppingCriteria();
+  let ctx = history.slice(0, -1).slice(-MAX_CTX_MSGS);
+  while (ctx.length && ctx[0].role !== "user") ctx.shift();
+  const messages = [{ role: "system", content: SYSTEM_PROMPT }, ...ctx, { role: "user", content: text }];
+
+  try {
+    const out = await generator(messages, {
+      max_new_tokens: 256,
+      do_sample: true,
+      temperature: 0.7,
+      top_p: 0.9,
+      repetition_penalty: 1.1,
+      streamer,
+      stopping_criteria: [stopping],
+    });
+    if (!acc) {
+      const g = out?.[0]?.generated_text;
+      acc = Array.isArray(g) ? (g[g.length - 1]?.content || "") : String(g || "");
+    }
+    acc = acc.trim();
+    bubble.textContent = acc || "(khaali jawab \u2014 dobara pucho)";
+    if (acc) {
+      history.push({ role: "assistant", content: acc });
+      saveHistory();
+    }
+  } catch (err) {
+    console.error(err);
+    bubble.className = "msg err";
+    bubble.textContent = "Error: " + (err?.message || err);
+  } finally {
+    cursor.remove();
+    busy = false;
+    stopping = null;
+    sendBtn.textContent = "Bhejo";
+    delete sendBtn.dataset.mode;
+    scrollDown();
+  }
+}
+
+/* ---------- input ---------- */
+function autoGrow() {
+  input.style.height = "auto";
+  input.style.height = Math.min(110, input.scrollHeight) + "px";
+}
+input.addEventListener("input", autoGrow);
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 700) {
+    e.preventDefault();
+    send();
+  }
+});
+el("composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (busy && stopping) { stopping.interrupt(); return; }
+  send();
+});
+sendBtn.addEventListener("click", (e) => {
+  if (busy && stopping) { e.preventDefault(); stopping.interrupt(); }
+});
+loadBtn.addEventListener("click", loadModel);
+el("clearBtn").addEventListener("click", () => {
+  if (!confirm("Chat history mit jayegi. Pakka?")) return;
+  history = [];
+  saveHistory();
+  renderHistory();
+});
+
+/* ---------- net + install ---------- */
+function paintNet() {
+  const on = navigator.onLine;
+  netDot.className = "dot " + (on ? "on" : "off");
+  netDot.title = on ? "internet on" : "internet off (offline mode)";
+  stampNet.textContent = on ? "online" : "offline";
+}
+window.addEventListener("online", paintNet);
+window.addEventListener("offline", paintNet);
+
+let deferredPrompt = null;
+const installBtn = el("installBtn");
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  installBtn.hidden = false;
+});
+installBtn.addEventListener("click", async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  installBtn.hidden = true;
+});
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW off:", e.message));
+  });
+}
+
+paintNet();
+renderHistory();
+autoGrow();
+</script>
+</body>
+</html>
