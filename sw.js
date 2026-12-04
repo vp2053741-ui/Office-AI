@@ -1,5 +1,5 @@
 /* Offline AI - service worker (app shell cache) */
-const CACHE = "offline-ai-shell-v2";
+const CACHE = "offline-ai-shell-v3";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

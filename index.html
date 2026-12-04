@@ -55,10 +55,11 @@
   @keyframes blink{50%{opacity:0}}
   #panel{
     flex:0 0 auto; margin:0 12px 10px; padding:12px; border:1px solid var(--line);
-    background:var(--panel); border-radius:14px; max-height:52dvh; overflow-y:auto;
+    background:var(--panel); border-radius:14px; max-height:56dvh; overflow-y:auto;
   }
   #panel.hide{display:none}
   #panel .row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  #panel .label{font-size:11px; color:var(--muted); width:100%; margin:0 0 -2px; letter-spacing:.3px}
   #panel .note{font-size:12px; color:var(--muted); margin:8px 0 0}
   .seg{
     flex:1 1 45%; text-align:left; font-size:12.5px; line-height:1.35; padding:8px 10px;
@@ -87,7 +88,6 @@
     display:flex; justify-content:space-between; gap:8px; margin-top:7px;
     font-size:10.5px; color:#5f6777; letter-spacing:.2px;
   }
-  .chip{font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:99px; padding:2px 8px}
 </style>
 </head>
 <body>
@@ -102,15 +102,21 @@
   <main id="chat" aria-live="polite"></main>
 
   <div id="panel">
-    <div class="row" id="engineRow">
-      <button class="seg" data-engine="webgpu">WebGPU <small>fast &middot; 786 MB</small></button>
-      <button class="seg" data-engine="cpu">CPU (safe) <small>slow &middot; 512 MB</small></button>
+    <div class="row" id="modelRow">
+      <p class="label">MODEL (kitna smart / kitni jagah)</p>
+      <button class="seg" data-model="light">Halka 360M <small>kam RAM &middot; 365 MB</small></button>
+      <button class="seg" data-model="big">Behtar 0.5B <small>zyada RAM &middot; 512 MB</small></button>
     </div>
-    <div class="row" style="margin-top:10px">
+    <div class="row" id="engineRow" style="margin-top:10px">
+      <p class="label">ENGINE</p>
+      <button class="seg" data-engine="cpu">CPU (safe) <small>dheema, har phone par</small></button>
+      <button class="seg" data-engine="webgpu">WebGPU <small>tez, kuch phones par kharab</small></button>
+    </div>
+    <div class="row" style="margin-top:12px">
       <button class="primary" id="loadBtn">Model load karo</button>
       <button id="testBtn" disabled>Engine test</button>
     </div>
-    <div class="note" id="panelNote">Pehli baar model download hoga, ek hi baar. Uske baad bina internet chalega.</div>
+    <div class="note" id="panelNote">Pehli baar download hoga, ek hi baar. Uske baad bina internet chalega.</div>
     <div id="bar"><div id="fill"></div></div>
     <div id="status"></div>
   </div>
@@ -120,59 +126,59 @@
       <textarea id="input" rows="1" placeholder="Kuch bhi pucho..." enterkeyhint="send"></textarea>
       <button class="primary" id="sendBtn" type="submit">Bhejo</button>
     </form>
-    <div class="stamp"><span>Offline AI v1.1 &middot; build 04-12-2026</span><span id="stampNet">offline-ready</span></div>
+    <div class="stamp"><span>Offline AI v1.2 &middot; build 04-12-2026</span><span id="stampNet">offline-ready</span></div>
   </footer>
 
 <script type="module">
 import { pipeline, TextStreamer, InterruptableStoppingCriteria, env } from "./transformers.min.js";
 
-const MODEL_ID = "onnx-community/Qwen2.5-0.5B-Instruct";
-const SYSTEM_PROMPT =
-  "You are a helpful, friendly assistant running fully offline on a phone. " +
-  "Answer in the same language the user writes in (Hindi in Latin letters, English, or Hindi in Devanagari). " +
-  "Keep answers short, clear and useful. If you are not sure, say so instead of making things up.";
-const MAX_CTX_MSGS = 8;
-
-/* WebGPU par q4f16 kai phones par NaN logits deta hai aur kachra chhaap deta hai,
-   isliye WebGPU ke liye q4 (4-bit weights, fp32 activations) use hota hai. */
-const ENGINES = {
-  webgpu: { device: "webgpu", dtype: "q4", label: "WebGPU", size: "786 MB" },
-  cpu:    { device: "wasm",   dtype: "q8", label: "CPU (safe)", size: "512 MB" },
+const MODELS = {
+  light: { id: "HuggingFaceTB/SmolLM2-360M-Instruct", label: "Halka 360M" },
+  big:   { id: "onnx-community/Qwen2.5-0.5B-Instruct", label: "Behtar 0.5B" },
 };
+/* Download size per model+engine. WebGPU par q4f16 kai phones par kachra deta hai,
+   isliye WebGPU ke liye q4, CPU ke liye q8. */
+const SIZES = {
+  "light-cpu": "365 MB", "light-webgpu": "388 MB",
+  "big-cpu": "512 MB",   "big-webgpu": "786 MB",
+};
+const DTYPE = { cpu: "q8", webgpu: "q4" };
+const SYSTEM_PROMPT =
+  "You are a helpful assistant on a phone. Answer in the user's language (Hindi, Hinglish or English). Be brief and clear.";
+const MAX_CTX_MSGS = 6;
 
 const el = (id) => document.getElementById(id);
 const chat = el("chat"), input = el("input"), sendBtn = el("sendBtn"),
       loadBtn = el("loadBtn"), testBtn = el("testBtn"), bar = el("bar"), fill = el("fill"),
       statusEl = el("status"), panel = el("panel"), panelNote = el("panelNote"),
-      engineRow = el("engineRow"), netDot = el("netDot"), stampNet = el("stampNet");
+      modelRow = el("modelRow"), engineRow = el("engineRow"),
+      netDot = el("netDot"), stampNet = el("stampNet");
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-if (env.backends?.onnx?.wasm) {
-  env.backends.onnx.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 4);
-}
+// Ek thread = kam RAM. Phone par tab crash hone se bachne ke liye.
+if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.numThreads = 1;
 
 let generator = null;
-let loadedEngine = null;
-let selectedEngine = localStorage.getItem("offlineai.engine") || "webgpu";
+let loadedKey = null;            // "model-engine" jo load hai
+let selectedModel = localStorage.getItem("offlineai.model") || "light";
+let selectedEngine = localStorage.getItem("offlineai.engine") || "cpu";
 let loading = false;
 let busy = false;
 let stopping = null;
+let probing = false;
 let history = [];
 
 try { history = JSON.parse(localStorage.getItem("offlineai.chat") || "[]") || []; } catch { history = []; }
 
+const comboKey = () => selectedModel + "-" + selectedEngine;
+const sizeOf = (k) => SIZES[k] || "";
+
 /* ---------- chat rendering ---------- */
-function addMsg(role, text, extra) {
+function addMsg(role, text) {
   const d = document.createElement("div");
   d.className = "msg " + role;
   d.textContent = text;
-  if (extra) {
-    const m = document.createElement("span");
-    m.className = "meta";
-    m.textContent = extra;
-    d.appendChild(m);
-  }
   chat.appendChild(d);
   scrollDown();
   return d;
@@ -184,57 +190,56 @@ function saveHistory() {
 function renderHistory() {
   chat.innerHTML = "";
   if (!history.length) {
-    addMsg("bot", "Namaste! Main tumhare phone par offline chalne wala AI hoon.\n\nPehle \u201cModel load karo\u201d dabao (ek hi baar internet chahiye). Uske baad flight mode me bhi kaam karunga.");
+    addMsg("bot", "Namaste! Main tumhare phone par offline chalne wala AI hoon.\n\nPehle neeche se model chuno aur \u201cModel load karo\u201d dabao (ek hi baar internet chahiye). Uske baad flight mode me bhi kaam karunga.");
     return;
   }
   for (const m of history) addMsg(m.role === "user" ? "user" : "bot", m.content);
 }
 
-/* ---------- engine selection ---------- */
-function paintEngines() {
-  for (const b of engineRow.querySelectorAll(".seg")) {
-    b.classList.toggle("active", b.dataset.engine === selectedEngine);
-  }
+/* ---------- selection ---------- */
+function paint() {
+  for (const b of modelRow.querySelectorAll(".seg")) b.classList.toggle("active", b.dataset.model === selectedModel);
+  for (const b of engineRow.querySelectorAll(".seg")) b.classList.toggle("active", b.dataset.engine === selectedEngine);
   if (!generator) {
-    panelNote.textContent = `Pehli baar model download hoga (${ENGINES[selectedEngine].size}), ek hi baar. Uske baad bina internet chalega.`;
+    loadBtn.textContent = "Model load karo";
+    panelNote.textContent = `Download: ${sizeOf(comboKey())} (ek hi baar). Uske baad bina internet chalega.`;
   }
 }
-engineRow.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg");
-  if (!btn || loading) return;
-  const next = btn.dataset.engine;
-  if (next === selectedEngine) return;
-  selectedEngine = next;
-  localStorage.setItem("offlineai.engine", next);
-  paintEngines();
-  if (generator && loadedEngine !== next) {
-    // dusri engine ka model file naya download karega
-    if (!confirm(`Engine badalne par naya model file (${ENGINES[next].size}) download hoga. Aage badhein?`)) {
-      selectedEngine = loadedEngine;
-      localStorage.setItem("offlineai.engine", selectedEngine);
-      paintEngines();
+function onSelect(kind, value) {
+  if (loading) return;
+  if (kind === "model") selectedModel = value; else selectedEngine = value;
+  localStorage.setItem("offlineai.model", selectedModel);
+  localStorage.setItem("offlineai.engine", selectedEngine);
+  paint();
+  if (generator && loadedKey !== comboKey()) {
+    if (!confirm(`Naya model (${sizeOf(comboKey())}) download hoga. Aage badhein?`)) {
+      const [m, e] = (loadedKey || "light-cpu").split("-");
+      selectedModel = m; selectedEngine = e;
+      localStorage.setItem("offlineai.model", m);
+      localStorage.setItem("offlineai.engine", e);
+      paint();
       return;
     }
     unload();
-  }
-  if (!generator) {
     panel.classList.remove("hide");
-    loadBtn.disabled = false;
-    loadBtn.textContent = "Model load karo";
     statusEl.className = "";
     statusEl.textContent = "";
   }
+}
+modelRow.addEventListener("click", (e) => {
+  const b = e.target.closest(".seg"); if (b) onSelect("model", b.dataset.model);
+});
+engineRow.addEventListener("click", (e) => {
+  const b = e.target.closest(".seg"); if (b) onSelect("engine", b.dataset.engine);
 });
 
 function unload() {
   generator = null;
-  loadedEngine = null;
+  loadedKey = null;
   testBtn.disabled = true;
-  engineChipOff();
   bar.classList.remove("show");
   fill.style.width = "0%";
 }
-function engineChipOff() { document.title = "Offline AI"; }
 
 /* ---------- model loading ---------- */
 const fileProgress = new Map();
@@ -252,7 +257,7 @@ function onProgress(p) {
     bar.classList.add("show");
     fill.style.width = pct.toFixed(1) + "%";
     statusEl.className = "";
-    statusEl.textContent = `Download ho raha hai: ${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`;
+    statusEl.textContent = `Download: ${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB (${pct.toFixed(0)}%)`;
   } else if (p.status) {
     statusEl.textContent = p.status + (p.file ? " \u00b7 " + p.file : "");
   }
@@ -260,10 +265,7 @@ function onProgress(p) {
 
 async function hasWebGPU() {
   if (!navigator.gpu) return false;
-  try {
-    const adapter = await navigator.gpu.requestAdapter();
-    return !!adapter;
-  } catch { return false; }
+  try { return !!(await navigator.gpu.requestAdapter()); } catch { return false; }
 }
 
 async function loadModel() {
@@ -272,35 +274,36 @@ async function loadModel() {
   loadBtn.disabled = true;
   loadBtn.textContent = "Load ho raha hai...";
   statusEl.className = "";
-  statusEl.textContent = "Engine check ho raha hai...";
+  statusEl.textContent = "Taiyari...";
   fileProgress.clear();
   fill.style.width = "0%";
   bar.classList.add("show");
 
-  let cfg = ENGINES[selectedEngine];
-  if (cfg.device === "webgpu" && !(await hasWebGPU())) {
+  if (selectedEngine === "webgpu" && !(await hasWebGPU())) {
     statusEl.textContent = "WebGPU nahi mila \u2014 CPU mode use ho raha hai.";
     selectedEngine = "cpu";
     localStorage.setItem("offlineai.engine", "cpu");
-    paintEngines();
-    cfg = ENGINES.cpu;
+    paint();
   }
 
+  const model = MODELS[selectedModel];
+  const key = comboKey();
+  const dtype = DTYPE[selectedEngine];
+  const device = selectedEngine === "webgpu" ? "webgpu" : "wasm";
+
   try {
-    statusEl.textContent = `Model load ho raha hai \u2014 ${cfg.label} (${cfg.size})...`;
-    generator = await pipeline("text-generation", MODEL_ID, {
-      device: cfg.device,
-      dtype: cfg.dtype,
-      progress_callback: onProgress,
+    statusEl.textContent = `${model.label} load ho raha hai (${sizeOf(key)})... Pehli baar 2-5 minute.`;
+    generator = await pipeline("text-generation", model.id, {
+      device, dtype, progress_callback: onProgress,
     });
-    loadedEngine = selectedEngine;
+    loadedKey = key;
     fill.style.width = "100%";
     loading = false;
     loadBtn.textContent = "Ready";
     loadBtn.disabled = true;
     testBtn.disabled = false;
     panel.classList.add("hide");
-    addMsg("sys", `Model load ho gaya (${cfg.label}). Ab internet band bhi kar do, phir bhi chalega.`);
+    addMsg("sys", `Model load ho gaya: ${model.label} \u00b7 ${selectedEngine === "webgpu" ? "WebGPU" : "CPU"}. Ab internet band bhi kar do, phir bhi chalega.`);
     input.focus();
     runProbe(true);
   } catch (err) {
@@ -311,26 +314,23 @@ async function loadModel() {
     loadBtn.textContent = "Dobara koshish karo";
     statusEl.className = "bad";
     statusEl.textContent = "Model load nahi hua: " + (err?.message || err);
-    panelNote.textContent = "Check karo: internet on hai? Phone me khaali jagah? Chrome latest version?";
+    panelNote.textContent = "Internet on hai? Phone me khaali jagah? Doosre tabs band karo, phir try karo.";
     panel.classList.remove("hide");
   }
 }
 
-/* ---------- quality probe: kachra output pakadna ---------- */
+/* ---------- quality probe ---------- */
 function lettersRatio(t) {
   const s = t.trim();
   if (!s) return 0;
-  const letters = (s.match(/[A-Za-z\u0900-\u097F]/g) || []).length;
-  return letters / s.length;
+  return ((s.match(/[A-Za-z\u0900-\u097F]/g) || []).length) / s.length;
 }
 function looksLikeGarbage(t) {
   const s = (t || "").trim();
-  if (!s) return true;
   if (s.length < 4) return true;
   return lettersRatio(s) < 0.4;
 }
 
-let probing = false;
 async function probeOnce() {
   const out = await generator(
     [{ role: "system", content: "You are a helpful assistant." },
@@ -338,15 +338,13 @@ async function probeOnce() {
     { max_new_tokens: 24, do_sample: false }
   );
   const g = out?.[0]?.generated_text;
-  const txt = Array.isArray(g) ? (g[g.length - 1]?.content || "") : String(g || "");
-  return txt.trim();
+  return (Array.isArray(g) ? (g[g.length - 1]?.content || "") : String(g || "")).trim();
 }
 
 async function runProbe(auto) {
   if (!generator || probing) return null;
   probing = true;
   testBtn.disabled = true;
-  const old = statusEl.textContent;
   statusEl.className = "";
   statusEl.textContent = "Engine test chal raha hai...";
   try {
@@ -354,23 +352,20 @@ async function runProbe(auto) {
     const bad = looksLikeGarbage(txt);
     if (bad) {
       statusEl.className = "bad";
-      statusEl.textContent = "Is engine par jawab kharab aa raha hai. \u201cCPU (safe)\u201d select karke load karo.";
+      statusEl.textContent = "Is engine par jawab kharab aa raha hai. CPU (safe) chuno.";
       panelNote.textContent = "WebGPU kuch phones par galat output deta hai. CPU mode dheema par sahi chalta hai.";
       panel.classList.remove("hide");
-      addMsg("sys", "Engine test fail: is engine par model kachra jawab de raha hai. Upar \u201cCPU (safe)\u201d chuno aur model load karo (512 MB, ek baar).");
-      if (auto && loadedEngine !== "cpu") {
+      addMsg("sys", "Engine test fail \u2014 is engine par model kachra jawab de raha hai. \u201cCPU (safe)\u201d chuno aur model load karo.");
+      if (auto && selectedEngine !== "cpu") {
         testBtn.textContent = "CPU mode chuno";
         testBtn.onclick = () => {
-          selectedEngine = "cpu";
-          localStorage.setItem("offlineai.engine", "cpu");
-          paintEngines();
-          unload();
+          onSelect("engine", "cpu");
           loadBtn.disabled = false;
           loadBtn.textContent = "Model load karo";
           testBtn.textContent = "Engine test";
           testBtn.onclick = () => runProbe(false);
           statusEl.className = "";
-          statusEl.textContent = "Ab \u201cModel load karo\u201d dabao (CPU mode, 512 MB).";
+          statusEl.textContent = "Ab \u201cModel load karo\u201d dabao (CPU mode).";
         };
       }
     } else {
@@ -386,7 +381,6 @@ async function runProbe(auto) {
   } finally {
     probing = false;
     testBtn.disabled = false;
-    if (!statusEl.textContent) statusEl.textContent = old;
   }
 }
 
@@ -395,7 +389,7 @@ async function send() {
   const text = input.value.trim();
   if (!text || busy) return;
   if (!generator) {
-    addMsg("err", "Pehle model load karo (upar wala button).");
+    addMsg("err", "Pehle model load karo (neeche wala button).");
     panel.classList.remove("hide");
     return;
   }
@@ -434,11 +428,11 @@ async function send() {
 
   try {
     const out = await generator(messages, {
-      max_new_tokens: 256,
+      max_new_tokens: 180,
       do_sample: true,
-      temperature: 0.7,
+      temperature: 0.6,
       top_p: 0.9,
-      repetition_penalty: 1.1,
+      repetition_penalty: 1.15,
       streamer,
       stopping_criteria: [stopping],
     });
@@ -454,7 +448,7 @@ async function send() {
     }
     if (acc && looksLikeGarbage(acc)) {
       bubble.classList.add("err");
-      addMsg("sys", "Jawab kachra aa raha hai \u2014 is engine par model theek nahi chal raha. Header me \u201cEngine\u201d dabao aur \u201cCPU (safe)\u201d chuno.");
+      addMsg("sys", "Jawab kachra aa raha hai \u2014 header me \u201cEngine\u201d dabao aur \u201cCPU (safe)\u201d chuno.");
       panel.classList.remove("hide");
     }
   } catch (err) {
@@ -492,9 +486,7 @@ sendBtn.addEventListener("click", (e) => {
 });
 loadBtn.addEventListener("click", loadModel);
 testBtn.addEventListener("click", () => runProbe(false));
-el("settingsBtn").addEventListener("click", () => {
-  panel.classList.toggle("hide");
-});
+el("settingsBtn").addEventListener("click", () => panel.classList.toggle("hide"));
 el("clearBtn").addEventListener("click", () => {
   if (!confirm("Chat history mit jayegi. Pakka?")) return;
   history = [];
@@ -534,7 +526,7 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
 }
 
 paintNet();
-paintEngines();
+paint();
 renderHistory();
 autoGrow();
 </script>
